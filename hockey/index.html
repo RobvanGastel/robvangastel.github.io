@@ -5,10 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Air Hockey World Model</title>
 <meta name="claude:viewport-fit-sides" content="cover">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bungee&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
 <style>
+  @font-face { font-family: 'Bungee'; font-weight: 400; font-display: swap; src: url(fonts/bungee.woff2) format('woff2'); }
+  @font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url(fonts/plex-mono-400.woff2) format('woff2'); }
+  @font-face { font-family: 'IBM Plex Mono'; font-weight: 500; font-display: swap; src: url(fonts/plex-mono-500.woff2) format('woff2'); }
+  @font-face { font-family: 'IBM Plex Sans'; font-weight: 400 600; font-display: swap; src: url(fonts/plex-sans.woff2) format('woff2'); }
   /* Layout: one arcade cabinet. The two generated player views are the screen; controls sit on the
      cabinet's deck below. Single dark look on purpose: it is the game's own palette. */
   :root {
@@ -114,6 +115,9 @@
     <div class="row">
       <button id="start" disabled>Start</button>
       <button id="reset" disabled>Restart match</button>
+      <label class="field"><span>Game speed</span>
+        <select id="speed"><option value="1">100%</option><option value="0.75">75%</option><option value="0.5" selected>50%</option><option value="0.35">35%</option></select>
+      </label>
       <label class="field"><span>Diffusion steps</span>
         <select id="steps"><option selected>1</option><option>2</option><option>4</option></select>
       </label>
@@ -131,19 +135,20 @@
     <summary>How this works</summary>
     <p>Each game frame pair is one latent: a 5 × 4 grid of 32 numbers per player. Every step the model denoises the next latent from noise, conditioned on the last 19 latents and on both players' keys, and a small decoder turns it into the two pictures you see. Red's keys are replaced by the model's learned "unknown" input, so the model plays that side itself.</p>
     <ul>
-      <li>Real time is 30 latents per second (60 frames per second). The model and the two views' decoders run on the CPU in three Web Workers, so a machine with four or more cores plays fastest.</li>
-      <li>The DiT is 36M parameters, quantized to 8 bits. The decoder's feed-forward layers are pruned by 30% with least-squares compensation.</li>
-      <li>Long rollouts drift from real physics, and the match timer can end early, the model's known failure.</li>
+      <li>Real time is <span id="fpsText">60</span> frames per second, two per latent, and Game speed plays that back slower: the model still steps the same amount of game per latent, so the physics stay the same, only with more time to react. The model and the two views' decoders run on the CPU in three Web Workers, so a machine with four or more cores plays fastest.</li>
+      <li>The DiT is 36M parameters, quantized to 8 bits.<span id="prunedText" hidden> The decoder's feed-forward layers are pruned by 30% with least-squares compensation.</span></li>
+      <li>The model is not perfect: the puck slows down over time, and sometimes a puck that looks like it is in the goal does not count.</li>
     </ul>
   </details>
 </main>
 
 <script type="module">
 // Pinned in tools/build_web.py (ORT_VERSION) together with the WebAssembly runtime it packs.
-const ortUrl = () => `https://cdn.jsdelivr.net/npm/onnxruntime-web@${meta.ort_version}/dist/ort.all.bundle.min.mjs`;
+// A full address, because the workers that import it have none of their own.
+const ortUrl = () => new URL(meta.ort_js, location.href).href;
 const $ = (id) => document.getElementById(id);
 // The fastest CPU setup: 8-bit DiT and a single-view decoder (one decoder worker per player view).
-const DIT = 'dit_int8', DECODER = 'decoder_int8_p30_1p';
+const DIT = 'dit_int8safe', DECODER = 'decoder_int8safe_1p';
 let ort, meta, context, engine, engineKey, running = false;
 const buffers = new Map();
 
@@ -392,10 +397,36 @@ function liveKeys() {
   return keys;
 }
 
-let stats = { ditMs: [], decMs: [], latentMs: [] };
-let frameQueue = Promise.resolve();
+let stats = { ditMs: [], decMs: [], latentMs: [], busyMs: [] };
+const frames = [];  // decoded game frames waiting for their turn on screen
+let prevFrame = null, curFrame = null, frameAt = 0, settled = false, blended = null, minInterval = 0;
 
-// Decode one latent into both views and queue its frames for display at the game's 60 fps.
+// Runs once per screen refresh. Below full speed a game frame spans several refreshes, so the ones
+// in between cross-fade from the previous frame to the current one instead of stuttering.
+function paint(now) {
+  requestAnimationFrame(paint);
+  const interval = Math.max(1000 / (meta.fps * +$('speed').value), minInterval);
+  if (frames.length && (!curFrame || now - frameAt >= interval - 1)) {
+    // Keep the beat when a refresh lands late, but don't rush to catch up after the model fell behind.
+    frameAt = curFrame && now - frameAt < 2 * interval ? frameAt + interval : now;
+    prevFrame = curFrame;
+    curFrame = frames.shift();
+    settled = false;
+  }
+  if (!curFrame || settled) return;
+  const t = prevFrame ? Math.min(1, (now - frameAt) / interval) : 1;
+  settled = t === 1;
+  let img = curFrame;
+  if (t < 1) {
+    blended ??= new ImageData(curFrame.width, curFrame.height);
+    const a = prevFrame.data, b = curFrame.data, out = blended.data;
+    for (let i = 0; i < out.length; i++) out[i] = a[i] + (b[i] - a[i]) * t;
+    img = blended;
+  }
+  $('screen').getContext('2d').putImageData(img, 0, 0);
+}
+
+// Decode one latent into both views and queue its frames for display.
 async function decodeAndDraw(x) {
   const [, H, W] = meta.frame_shape, td = meta.temporal_downsampling, P = meta.n_players, plane = H * W;
   // Each player's view is its own slice of the tiled latent (the height is players x h).
@@ -409,33 +440,31 @@ async function decodeAndDraw(x) {
   }
   stats.decMs.push(engine.decoders ? Math.max(...outs.map((o) => o.ms)) : outs.reduce((s, o) => s + o.ms, 0));
   const views = outs.map((o) => o.rgba);  // views[p] = RGBA of player p's td frames
-  const images = [];
   for (let f = 0; f < td; f++) {
     const img = new ImageData(W * P, H);
     for (let p = 0; p < P; p++)
       for (let y = 0; y < H; y++)
         img.data.set(views[p].subarray((f * plane + y * W) * 4, (f * plane + (y + 1) * W) * 4), (y * W * P + p * W) * 4);
-    images.push(img);
+    frames.push(img);
   }
-  frameQueue = frameQueue.then(async () => {
-    for (const img of images) {
-      $('screen').getContext('2d').putImageData(img, 0, 0);
-      await new Promise((r) => setTimeout(r, 1000 / meta.fps));
-    }
-  });
 }
 
 const median = (xs) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] : NaN);
 function showStats() {
   const ms = median(stats.latentMs.slice(-20));
   if (!isFinite(ms)) return;
-  $('stats').innerHTML = `<b>${(2000 / ms).toFixed(1)}</b> frames/s (real game: 60) · model ${median(stats.ditMs.slice(-40)).toFixed(0)} ms · picture ${median(stats.decMs.slice(-20)).toFixed(0)} ms · ${engineKey}`;
+  $('stats').innerHTML = `<b>${(2000 / ms).toFixed(1)}</b> frames/s (this speed: ${Math.round(meta.fps * +$('speed').value)}, real game: ${meta.fps}) · model ${median(stats.ditMs.slice(-40)).toFixed(0)} ms · picture ${median(stats.decMs.slice(-20)).toFixed(0)} ms · ${engineKey}`;
 }
 
 let loopDone = Promise.resolve();
 async function loop() {
   let drawing = Promise.resolve(), last = performance.now();
   while (running) {
+    // Hold the model back while frames wait to be shown, or a machine faster than the game speed
+    // builds a backlog and your keys only act on frames further and further ahead of the screen.
+    while (running && frames.length > meta.temporal_downsampling) await new Promise(requestAnimationFrame);
+    if (!running) break;
+    const busyFrom = performance.now();
     const { x, ms } = await engine.dit.call('step', { keys: liveKeys(), drop: dropMask(), steps: +$('steps').value });
     stats.ditMs.push(ms);
     await drawing;  // at most one latent being decoded while the next one is generated
@@ -443,6 +472,10 @@ async function loop() {
     if (!engine.decoders) await drawing;  // on the page there is nothing to overlap with
     const now = performance.now();
     stats.latentMs.push(now - last); last = now;
+    stats.busyMs.push(now - busyFrom);
+    // A machine slower than the game speed gets its frames in bursts of one latent; spread them
+    // evenly at the rate it sustains. Measured without the wait above, so it can recover.
+    minInterval = 1.05 * median(stats.busyMs.slice(-20)) / meta.temporal_downsampling;
     showStats();
   }
   await drawing;
@@ -481,13 +514,15 @@ async function load() {
 async function start() {
   running = false;
   await loopDone;
-  await frameQueue;
+  frames.length = 0;
+  curFrame = prevFrame = null;
+  minInterval = 0;
   $('start').disabled = true;
   try {
     await load();
-    overlay('Warming up', 'Reading the last second of a real match', null);
+    overlay('Warming up', 'Reading the start of a real match', null);
     const last = await engine.dit.call('prefill', { latents: context.latents, keys: context.keys, nFrames: context.n_frames });
-    stats = { ditMs: [], decMs: [], latentMs: [] };
+    stats = { ditMs: [], decMs: [], latentMs: [], busyMs: [] };
     await decodeAndDraw(last);
     overlay(null);
     $('reset').disabled = false;
@@ -513,6 +548,8 @@ $('start').addEventListener('click', () => {
   start();
 });
 $('reset').addEventListener('click', start);
+// Hand the keyboard back to the game after choosing, or W/A/S/D would go to the dropdown.
+$('speed').addEventListener('change', () => $('speed').blur());
 
 try {
   [meta, context] = await Promise.all(['assets/meta.json', 'assets/context.json'].map((u) => fetch(u).then((r) => {
@@ -521,15 +558,19 @@ try {
   })));
   context.latents = new Float32Array(context.latents);
   context.keys = new Float32Array(context.keys);
+  $('fpsText').textContent = meta.fps;
+  $('prunedText').hidden = !DECODER.includes('_p30');
+  if (meta.fps <= 20) $('speed').value = '1';  // slow enough to play in real time
   const mb = ['wasm', 'action', DIT, DECODER].reduce((n, k) => n + meta.files[k].size, 0) / 1e6;
   $('overlayText').textContent = `Press Start to download the game (${Math.round(mb)} MB, once) and play from a real match position.`;
   $('start').disabled = false;
+  requestAnimationFrame(paint);
 } catch (err) {
   // The page's own files are missing (web/assets/ is built by tools/build_web.py) or the host failed.
   fail(new Error(`Could not load the game data (${err.message}). If you serve web/ yourself, build it first: python -m tools.build_web`));
   $('start').disabled = true;
 }
-window.wm = { get stats() { return stats; }, get engineKey() { return engineKey; }, start };
+window.wm = { get stats() { return stats; }, get engineKey() { return engineKey; }, get queued() { return frames.length; }, start };
 </script>
 </body>
 </html>
