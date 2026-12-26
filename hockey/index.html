@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Air Hockey World Model</title>
+<title>Interactive World Model</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <style>
   @font-face { font-family: 'Bungee'; font-weight: 400; font-display: swap; src: url(fonts/bungee.woff2) format('woff2'); }
@@ -36,7 +36,7 @@
   }
   header { display: grid; gap: 6px; }
   h1 { font: 400 clamp(26px, 5vw, 40px)/1.05 var(--display); color: var(--puck); margin: 0; letter-spacing: 0.01em; text-wrap: balance; }
-  header p { margin: 0; color: var(--muted); max-width: 62ch; }
+  header p { margin: 0; color: var(--muted); }
 
   .screen { display: grid; gap: 8px; }
   .views { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font: 500 12px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.08em; }
@@ -78,7 +78,7 @@
 
   details { color: var(--muted); }
   details summary { cursor: pointer; color: var(--text); }
-  details p, details ul { max-width: 68ch; margin: 8px 0 0; }
+  details p, details ul { margin: 8px 0 0; }
   details li { margin-block: 3px; }
   #log { font: 12px/1.4 var(--mono); color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
   #log .err { color: var(--red); }
@@ -90,7 +90,7 @@
 <main class="cabinet">
   <header>
     <h1>Air Hockey World Model</h1>
-    <p>There is no game engine here. A diffusion transformer trained on recorded matches imagines every frame from the keys you press, plays the red side itself, and runs entirely in your browser.</p>
+    <p>This game has no game engine. A diffusion transformer, trained on recorded matches, generates every frame from the keys you press. It also plays red. The model runs in your browser.</p>
   </header>
 
   <section class="screen" aria-label="Game">
@@ -133,11 +133,12 @@
 
   <details>
     <summary>How this works</summary>
-    <p>Each game frame pair is one latent: a 5 × 4 grid of 32 numbers per player. Every step the model denoises the next latent from noise, conditioned on the last 19 latents and on both players' keys, and a small decoder turns it into the two pictures you see. Red's keys are replaced by the model's learned "unknown" input, so the model plays that side itself.</p>
+    <p>Every two game frames are stored as one latent. For each player, a latent is a 5 x 4 grid with 32 numbers per cell. At each step, the model generates the next latent by removing noise, given the last 19 latents and both players' keys. A small decoder turns that latent into the two views. For red's keys, the model gets a learned "unknown" input, so it chooses red's moves.</p>
     <ul>
-      <li>Real time is <span id="fpsText">60</span> frames per second, two per latent, and Game speed plays that back slower: the model still steps the same amount of game per latent, so the physics stay the same, only with more time to react. The model and the two views' decoders run on the CPU in three Web Workers, so a machine with four or more cores plays fastest.</li>
-      <li>The DiT is 36M parameters, quantized to 8 bits.<span id="prunedText" hidden> The decoder's feed-forward layers are pruned by 30% with least-squares compensation.</span></li>
-      <li>The model is not perfect: the puck slows down over time, and sometimes a puck that looks like it is in the goal does not count.</li>
+      <li>At 100% game speed, the game runs at <span id="fpsText">20</span> frames per second. A lower speed shows the same frames more slowly, so you have more time to react and the physics do not change.</li>
+      <li>The model and the two decoders, one per view, run on the CPU in three Web Workers. The game runs fastest on a machine with four or more cores.</li>
+      <li>The diffusion transformer has 36 million parameters, quantized to 8 bits.<span id="prunedText" hidden> The decoder's feed-forward layers are pruned by 30% with least-squares compensation.</span></li>
+      <li>The model makes mistakes. The puck slows down over time, and sometimes the goal counter does not update correctly.</li>
     </ul>
   </details>
 </main>
