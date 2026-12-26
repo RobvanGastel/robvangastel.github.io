@@ -135,3 +135,16 @@ a:hover {
   min-width: 0;
   text-align: left;
 }
+
+.play-button {
+  display: inline-flex; align-items: center; gap: 8px;
+  margin-top: 8px; padding: 6px 14px; border-radius: 4px;
+  background: #333; color: #fff; font-size: 12px; letter-spacing: 2px;
+}
+
+.play-button::before {
+  content: ""; border-style: solid; border-width: 5px 0 5px 8px;
+  border-color: transparent transparent transparent currentColor;
+}
+
+.play-button:hover, .play-button:focus-visible { background: #f33; color: #fff; }
