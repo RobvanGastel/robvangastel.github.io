@@ -95,7 +95,7 @@
 
   <section class="screen" aria-label="Game">
     <div class="views">
-      <span class="b"><i></i>Blue view <kbd>W A S D</kbd></span>
+      <span class="b"><i></i>Blue view <kbd id="blueKeys">W A S D</kbd></span>
       <span class="r"><i></i>Red view <kbd>Model</kbd></span>
     </div>
     <div class="glass">
@@ -103,7 +103,7 @@
       <div class="overlay" id="overlay">
         <div>
           <strong id="overlayTitle">Ready when you are</strong>
-          <small id="overlayText">Press Start to download the model and play from a real match position.</small>
+          <small id="overlayText">Press Start to download the model and play a match from 0-0.</small>
           <div class="bar" id="bar" hidden><b id="barFill"></b></div>
         </div>
       </div>
@@ -136,8 +136,8 @@
     <p>Every two game frames are stored as one latent. For each player, a latent is a 5 x 4 grid with 32 numbers per cell. At each step, the model generates the next latent by removing noise, given the last 19 latents and both players' keys. A small decoder turns that latent into the two views. For red's keys, the model gets a learned "unknown" input, so it chooses red's moves.</p>
     <ul>
       <li>At 100% game speed, the game runs at <span id="fpsText">20</span> frames per second. A lower speed shows the same frames more slowly, so you have more time to react and the physics do not change.</li>
-      <li>The model and the two decoders, one per view, run on the CPU in three Web Workers. The game runs fastest on a machine with four or more cores.</li>
-      <li>The diffusion transformer has 36 million parameters, quantized to 8 bits.<span id="prunedText" hidden> The decoder's feed-forward layers are pruned by 30% with least-squares compensation.</span></li>
+      <li>The model and the two decoders, one per view, run on the CPU in three web workers.</li>
+      <li>The diffusion transformer has 22 million parameters and the decoder has 10 million. Most of both is quantized to 8 bits.</li>
       <li>The model makes mistakes. The puck slows down over time, and sometimes the goal counter does not update correctly.</li>
     </ul>
   </details>
@@ -160,24 +160,30 @@ function log(msg, isError = false) {
   $('log').prepend(line);
 }
 
-// Poster: the real match position the game starts from, shown before anything downloads.
+// Poster: the start of the match, shown before anything downloads.
 const posterImg = new Image();
 posterImg.onload = () => { if (!engine) $('screen').getContext('2d').drawImage(posterImg, 0, 0); };
 posterImg.src = 'assets/poster.png';
 
-// You play blue (player 0); keys in meta.valid_keys order [w, a, s, d]. The model plays red.
+// You play blue (player 0); keys in meta.valid_keys order [w, a, s, d]. The model plays red, and blue too until your first key.
 const KEYMAP = { KeyW: 0, KeyA: 1, KeyS: 2, KeyD: 3 };
 const held = new Set();
+let youPlay = false;  // from your first key until the match restarts
+function setYouPlay(on) {
+  youPlay = on;
+  $('blueKeys').textContent = on ? 'W A S D' : 'Model · press W A S D to play';
+}
 addEventListener('keydown', (e) => {
   if (e.code in KEYMAP) {
     if (!(e.target instanceof HTMLSelectElement)) e.preventDefault();
+    if (!youPlay) setYouPlay(true);
   }
   held.add(e.code);
 });
 addEventListener('keyup', (e) => held.delete(e.code));
 addEventListener('blur', () => held.clear());
 for (const btn of document.querySelectorAll('.pad button')) {
-  const on = (e) => { e.preventDefault(); held.add(btn.dataset.code); btn.classList.add('held'); };
+  const on = (e) => { e.preventDefault(); held.add(btn.dataset.code); btn.classList.add('held'); setYouPlay(true); };
   const off = () => { held.delete(btn.dataset.code); btn.classList.remove('held'); };
   btn.addEventListener('pointerdown', on);
   for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) btn.addEventListener(ev, off);
@@ -292,12 +298,12 @@ export const handlers = {
       sess[name] = await ort.InferenceSession.create(buf, { executionProviders: providers, graphOptimizationLevel: 'all' });
     return true;
   },
-  // DiT: read the real context (latents + the keys that were pressed) into the kv cache.
-  async prefill({ latents, keys, nFrames }) {
+  // DiT: read the recorded start of a match (latents + the keys that were pressed) into the kv cache.
+  async prefill({ latents, keys, nLatents, nFrames }) {
     const n = meta.cache_shape.reduce((a, b) => a * b, 1), size = latentSize(), nk = meta.valid_keys.length, td = meta.temporal_downsampling;
     st = { pastK: new Float32Array(n), pastV: new Float32Array(n), pastValid: new Float32Array(meta.n_context_latents), nFrames: 0, prev: null };
     const latent = (j) => latents.subarray(j * size, (j + 1) * size);
-    for (let i = 0; i < meta.n_context_latents; i++) {
+    for (let i = 0; i < nLatents; i++) {
       let a = new Float32Array(meta.a0);
       if (i > 0) {
         const k = new Float32Array(meta.n_players * td * nk);
@@ -309,7 +315,7 @@ export const handlers = {
       const [, kk, vv] = await runDit(latent(i), i === 0 ? new Float32Array(meta.bos) : latent(i - 1), a, 1, 0);
       append(kk, vv);
     }
-    st.prev = latent(meta.n_context_latents - 1).slice();
+    st.prev = latent(nLatents - 1).slice();
     return st.prev.slice();
   },
   // DiT: one new latent from noise, conditioned on both players' keys.
@@ -389,8 +395,8 @@ class Core {
   terminate() { this.worker?.terminate(); }
 }
 
-// Red's keys are dropped (the learned "unknown" input), so the model plays red.
-const dropMask = () => new Float32Array([0, 1]);
+// Dropped keys become the learned "unknown" input, so the model plays that side: always red, and blue until your first key.
+const dropMask = () => new Float32Array([youPlay ? 0 : 1, 1]);
 function liveKeys() {
   const nk = meta.valid_keys.length, td = meta.temporal_downsampling, keys = new Float32Array(meta.n_players * td * nk);
   for (const [code, k] of Object.entries(KEYMAP))
@@ -518,11 +524,12 @@ async function start() {
   frames.length = 0;
   curFrame = prevFrame = null;
   minInterval = 0;
+  setYouPlay(false);
   $('start').disabled = true;
   try {
     await load();
     overlay('Warming up', 'Reading the start of a real match', null);
-    const last = await engine.dit.call('prefill', { latents: context.latents, keys: context.keys, nFrames: context.n_frames });
+    const last = await engine.dit.call('prefill', { latents: context.latents, keys: context.keys, nLatents: context.n_latents, nFrames: context.n_frames });
     stats = { ditMs: [], decMs: [], latentMs: [], busyMs: [] };
     await decodeAndDraw(last);
     overlay(null);
@@ -560,10 +567,9 @@ try {
   context.latents = new Float32Array(context.latents);
   context.keys = new Float32Array(context.keys);
   $('fpsText').textContent = meta.fps;
-  $('prunedText').hidden = !DECODER.includes('_p30');
   if (meta.fps <= 20) $('speed').value = '1';  // slow enough to play in real time
   const mb = ['wasm', 'action', DIT, DECODER].reduce((n, k) => n + meta.files[k].size, 0) / 1e6;
-  $('overlayText').textContent = `Press Start to download the game (${Math.round(mb)} MB, once) and play from a real match position.`;
+  $('overlayText').textContent = `Press Start to download the game (${Math.round(mb)} MB, once) and play a match from 0-0.`;
   $('start').disabled = false;
   requestAnimationFrame(paint);
 } catch (err) {
@@ -571,7 +577,7 @@ try {
   fail(new Error(`Could not load the game data (${err.message}). If you serve web/ yourself, build it first: python -m tools.build_web`));
   $('start').disabled = true;
 }
-window.wm = { get stats() { return stats; }, get engineKey() { return engineKey; }, get queued() { return frames.length; }, start };
+window.wm = { get stats() { return stats; }, get engineKey() { return engineKey; }, get queued() { return frames.length; }, start, get youPlay() { return youPlay; } };
 </script>
 </body>
 </html>
