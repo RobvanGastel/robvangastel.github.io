@@ -1,0 +1,830 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Matching Images and Text Without a Single Pair | Rob van Gastel</title>
+<meta name="description" content="Image and text encoders that never saw each other can sometimes be connected by one rotation, found without any pairs. Why this often fails, and what fixes it.">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Matching Images and Text Without a Single Pair">
+<meta property="og:description" content="Image and text encoders that never saw each other can sometimes be connected by one rotation, found without any pairs. Why this often fails, and what fixes it.">
+<meta property="og:url" content="https://robvangastel.github.io/match-without-pairs/">
+<meta property="og:image" content="https://robvangastel.github.io/match-without-pairs/images/thumb.jpg">
+<link rel="icon" href="../favicon.ico" sizes="16x16">
+<link rel="stylesheet" href="math/katex.min.css">
+<link rel="stylesheet" href="math/pseudocode.min.css">
+<style>
+/* The look of the home page (fonts, greys, red hover, ribbon), with larger and tighter text for a long read. */
+:root {
+  --ink: #333; --soft: #6b6b6b; --line: #e3e3e3; --pale: #f7f7f7; --red: #f33;
+  --image: #2a78d6; --text: #eb6834; --good: #0a7a3d;
+  --body: 'Open Sans', 'Helvetica Neue', 'Hiragino Sans GB', 'LiHei Pro', Arial, sans-serif;
+  --head: 'Montserrat', 'Helvetica Neue', Arial, sans-serif;
+}
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+body { margin: 0; font: 16px/1.8 var(--body); letter-spacing: .2px; color: var(--ink); background: #fff; overflow-x: hidden; }
+a { color: inherit; text-decoration: underline; text-decoration-color: #bbb; text-underline-offset: 3px; transition: color .2s ease; }
+a:hover { color: var(--red); text-decoration-color: var(--red); }
+a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--red); outline-offset: 3px; }
+
+.bar { max-width: 900px; margin: auto; padding: 18px 20px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 24px; font-size: 13px; letter-spacing: 2px; }
+.bar a { color: var(--soft); text-decoration: none; }
+.bar a:hover { color: var(--red); }
+#ribbon { display: block; width: 100%; height: 160px; cursor: pointer; }
+main, footer { max-width: 700px; margin: auto; padding: 0 20px; }
+footer { padding-block: 32px 80px; font-size: 13px; letter-spacing: 2px; text-align: center; }
+
+.title { text-align: center; margin: 28px 0 36px; }
+h1 { font: 700 28px/1.4 var(--head); letter-spacing: 5px; text-transform: uppercase; margin: 0 0 14px; text-wrap: balance; }
+.meta { margin: 0; font-size: 13px; letter-spacing: 1px; color: var(--soft); }
+h2 { font: 700 19px/1.4 var(--head); letter-spacing: 3px; text-transform: uppercase; margin: 60px 0 14px; }
+h3 { font: 700 16px/1.4 var(--head); letter-spacing: .5px; margin: 36px 0 8px; }
+h2, h3 { scroll-margin-top: 20px; text-wrap: balance; }
+h2 .hash, h3 .hash { margin-left: 8px; color: #bbb; text-decoration: none; opacity: 0; }
+h2:hover .hash, h3:hover .hash, .hash:focus-visible { opacity: 1; }
+p { margin: 0 0 18px; }
+li { margin-bottom: 8px; }
+ul, ol { padding-left: 24px; margin: 0 0 18px; }
+
+.toc { background: var(--pale); border-radius: 4px; padding: 12px 20px; margin-bottom: 36px; font-size: 15px; }
+.toc summary { cursor: pointer; font-weight: bold; }
+.toc ul { list-style: none; padding-left: 18px; margin: 6px 0; }
+.toc li { margin: 2px 0; }
+.toc a { text-decoration: none; }
+
+figure { margin: 32px 0; }
+figure.wide { width: min(880px, 100vw - 40px); margin-left: 50%; transform: translateX(-50%); }
+.scroll { overflow-x: auto; }
+.hang { transform: translateX(calc(-1 * clamp(0px, 50vw - 460px, 116px))); } /* row labels in the margin, plot over the text */
+.scroll img { display: block; width: 100%; min-width: 620px; height: auto; }
+figcaption { font-size: 13.5px; line-height: 1.65; color: var(--soft); margin: 12px auto 0; max-width: 700px; }
+.eq { margin: 22px 0; overflow-x: auto; overflow-y: hidden; }
+.katex-display { margin: 0; padding-block: 4px; }
+.katex { font-size: 1.12em; letter-spacing: 0; }
+
+
+table { border-collapse: collapse; width: 100%; font-size: 14.5px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+th:first-child, td:first-child { text-align: left; padding-left: 0; }
+thead th { border-bottom: 2px solid var(--ink); vertical-align: bottom; }
+.seeds { min-width: 760px; font-size: 13px; }
+.seeds th, .seeds td { padding-inline: 6px; }
+.seeds th:first-child, .seeds td:first-child { padding-left: 0; }
+.seeds td { white-space: nowrap; }
+
+.cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 24px 16px; }
+.cards img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: contain; background: #f1f0ec; border-radius: 4px; }
+.cards p { font-size: 13px; line-height: 1.5; margin: 6px 0 0; }
+.cards .rank { font-weight: bold; color: var(--soft); }
+.cards .hit { color: var(--good); }
+.cards .true { color: var(--soft); }
+
+.algos > div > .ps-root + .ps-root { margin-top: 24px; }
+.algos { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: start; }
+pre.algorithm { font-size: 12px; white-space: pre-wrap; }
+.ps-root { font-size: 16.5px; letter-spacing: 0; min-width: 0; }
+.ps-root .ps-algorithm { margin: 0; border-color: var(--ink); border-top-width: 2px; }
+.ps-root .ps-algorithm.with-caption > .ps-line:first-child { border-bottom-width: 1px; border-color: var(--ink); padding-block: 4px; }
+.ps-root .ps-line { line-height: 1.5; }
+/* The green band reaches past the indent, to the left edge of the algorithm. */
+.ps-root { overflow-x: clip; }
+.ps-root .new { border-image: linear-gradient(#dcf3e8, #dcf3e8) fill 0 / 0 / 0 0 0 100vw; }
+
+.toy { border: 1px solid var(--line); border-radius: 4px; padding: 16px; }
+.toy svg { display: block; width: 100%; max-width: 460px; margin: auto; }
+.toy svg text { font: 12px var(--body); text-anchor: middle; dominant-baseline: middle; paint-order: stroke; stroke: #fff; stroke-width: 4px; }
+.legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 24px; font-size: 13.5px; }
+.legend svg { display: inline; width: 12px; height: 12px; margin: 0 7px 0 0; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px 20px; margin-top: 8px; font-size: 13.5px; }
+.controls label { display: flex; align-items: center; gap: 10px; }
+.controls input { width: 190px; accent-color: var(--ink); }
+.controls output { min-width: 3em; font-variant-numeric: tabular-nums; }
+button { font: 12px var(--body); letter-spacing: 2px; color: #fff; background: var(--ink); border: 0; border-radius: 4px; padding: 9px 16px; cursor: pointer; }
+button:hover { background: #d60000; }
+#verdict { text-align: center; font-size: 14px; line-height: 1.5; min-height: 3em; margin: 14px 0 0; }
+
+blockquote { margin: 20px 0; padding: 4px 0 4px 18px; border-left: 3px solid var(--ink); overflow-wrap: anywhere; }
+pre { background: var(--pale); border-radius: 4px; padding: 16px; font: 13px/1.6 ui-monospace, Menlo, Consolas, monospace; letter-spacing: 0; overflow-x: auto; }
+.refs { font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+
+@media (max-width: 700px) {
+  h1 { font-size: 22px; letter-spacing: 3px; }
+  h2 { font-size: 17px; letter-spacing: 2px; }
+  #ribbon { height: 120px; }
+  .cards { grid-template-columns: repeat(2, 1fr); }
+  .algos { grid-template-columns: 1fr; }
+  .bar { letter-spacing: 1px; }
+  th, td { padding-inline: 6px; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; } }
+</style>
+</head>
+<body>
+<nav class="bar" aria-label="Site">
+  <a href="../">← Rob van Gastel</a>
+  <a href="https://github.com/RobvanGastel/prh-match-without-pairs">Code</a>
+</nav>
+<canvas id="ribbon" aria-hidden="true"></canvas>
+
+<main>
+<header class="title">
+  <h1>Matching Images and Text Without a Single Pair</h1>
+  <p class="meta">Date: December 28, 2026 | Author: Rob van Gastel</p>
+</header>
+
+<p>Take an image encoder that has never read a word, and a text encoder that has never seen a picture. Give the first a pile of photos and the second a pile of captions, where no caption belongs to any of the photos. Can we find a proper mapping between the two?</p>
+
+<p>Sometimes you can find this map. On many datasets, the same recipe returns a map that is no better than guessing. I wanted to know why. In this post I walk through the recipe step by step: where it breaks, and which changes improve the mapping.</p>
+
+<details class="toc">
+  <summary>Table of Contents</summary>
+  <ul>
+    <li><a href="#idea">Two maps of the same world</a></li>
+    <li><a href="#method">How the matching works</a>
+      <ul>
+        <li><a href="#step-search">A rough guess from clusters</a></li>
+        <li><a href="#step-refine">Refining the assignments</a></li>
+      </ul>
+    </li>
+    <li><a href="#original">The original algorithm</a></li>
+    <li><a href="#refinement">Refinement needs a decent start</a></li>
+    <li><a href="#search">The initialization often fails</a></li>
+    <li><a href="#fix">SinkSieve filters out the bad starts</a>
+      <ul>
+        <li><a href="#halving">SuccessiveHalving</a></li>
+        <li><a href="#refine-soft">Sinkhorn refinement</a></li>
+      </ul>
+    </li>
+    <li><a href="#results">Does it work?</a>
+      <ul>
+        <li><a href="#captions">What captions are chosen?</a></li>
+        <li><a href="#classify">Classifying photos without labels</a></li>
+        <li><a href="#objects">The same rotation also finds objects in a photo</a></li>
+      </ul>
+    </li>
+    <li><a href="#summary">Summary</a></li>
+    <li><a href="#citation">Citation</a></li>
+    <li><a href="#appendix">Appendix: all results</a></li>
+    <li><a href="#references">References</a></li>
+  </ul>
+</details>
+
+<h2 id="idea">Two maps of the same world<a class="hash" href="#idea" aria-label="Link to this section">#</a></h2>
+
+<p>An encoder turns every item into a point, and puts similar items close together. Photos of dogs end up near other photos of dogs, and far from photos of traffic. A text encoder does the same with sentences about dogs and sentences about traffic. The <b>Platonic Representation Hypothesis</b> of <a href="https://arxiv.org/abs/2405.07987">Huh et al. (2024)</a> suggests that as models get better, these layouts start to look alike, because they describe the same world.</p>
+
+<figure>
+  <a href="https://arxiv.org/abs/2405.07987"><img src="images/prh_huh2024.png" width="1000" height="901" loading="lazy" style="display:block; width:min(420px, 100%); height:auto; margin:auto" alt="A scene Z with a blue cone and a red sphere is seen as an image X and described as a text Y, a red sphere next to a blue cone. An image encoder and a text encoder each turn their input into a vector."></a>
+  <figcaption><b>Fig. 1.</b> "<b>The Platonic Representation Hypothesis:</b> Images (\(X\)) and text (\(Y\)) are projections of a common underlying reality (\(Z\)). We conjecture that representation learning algorithms will converge on a shared representation of \(Z\), and scaling model size, as well as data and task diversity, drives this convergence." This figure is not mine. The figure and the quoted caption are Figure 1 of <a href="https://arxiv.org/abs/2405.07987">Huh et al. (2024)</a>.</figcaption>
+</figure>
+
+<p> If the hypothesis holds, photos that are close together also have captions that are close together, so one rotation can line up the two spaces. Without image-caption pairs, you cannot fit that rotation directly. You can only compare the distances within each space, match groups with similar distances, and fit the rotation to those matches.</p>
+
+<p><a href="https://arxiv.org/abs/2610.09411">Schnaus et al. (2026)</a> built a method for images and text on this idea, called <b>GeoWarP</b>. It has two stages:</p>
+<ol>
+  <li>The search finds a coarse correspondence by clustering and matching.</li>
+  <li>Refinement improves the alignment. It matches images to texts, fits a new rotation to the matches, and repeats.</li>
+</ol>
+
+<p>I only compare with a few of the most recent methods, mainly GeoWarP by <a href="https://arxiv.org/abs/2610.09411">Schnaus et al. (2026)</a> and ConsensusAlign by <a href="https://arxiv.org/abs/2611.28753">Yin et al. (2026)</a>. This post is not a complete overview of the field.</p>
+
+<h2 id="method">How the matching works<a class="hash" href="#method" aria-label="Link to this section">#</a></h2>
+
+<p>Put the image embeddings in the rows of \(X\) and the text embeddings in the rows of \(Y\). Two things are unknown. The rotation \(W\) turns the image space towards the text space, and the matching \(T\) says which texts belong to which images. A good pair of the two makes every rotated image similar to its matched texts:</p>
+
+<div class="eq">\[
+\max_{W^\top W = I,\; T} \; \langle X W,\, T\, Y \rangle_F
+\]</div>
+
+<p>This problem is called <b>Wasserstein Procrustes</b> (<a href="https://arxiv.org/abs/1805.11222">Grave et al., 2019</a>), because it combines two simpler ones. If you knew the matching, finding the best rotation would be a Procrustes problem, which has an exact formula. If you knew the rotation, finding the best matching would be an optimal transport problem, which is where the Wasserstein distance comes from. You know neither, so you make a rough guess first and then improve the two in turns.</p>
+
+<h3 id="step-search">A rough guess from clusters<a class="hash" href="#step-search" aria-label="Link to this section">#</a></h3>
+
+<p>There are too many ways to match thousands of photos to thousands of texts, so the search first groups each side into \(C = 30\) clusters and matches those. The two spaces have different coordinates, so it cannot compare an image cluster with a text cluster directly. It can compare the similarities <i>within</i> each side. If dog photos are close to cat photos and far from traffic photos, the same should hold for the texts.</p>
+
+<p>Let the rows of \(A\) and \(B\) be the centres of the image and text clusters. The similarities within each side are then two tables, \(K_X = A A^\top\) and \(K_Y = B B^\top\). A matching of the clusters is a permutation matrix \(P\), where \(P_{ij} = 1\) means that image cluster \(i\) belongs to text cluster \(j\). Then \(P K_Y P^\top\) is the text table in the order of the image clusters. The search looks for the \(P\) that makes the two tables agree best:</p>
+
+<div class="eq">\[
+J(P) = \frac{\langle K_X,\, P K_Y P^\top \rangle_F}{\|K_X\|_F\,\|K_Y\|_F}
+\]</div>
+
+<p>The score is 1 when the two tables are the same up to scale.</p>
+
+<figure>
+  <a class="scroll" style="display:block" href="images/clusters.svg"><img src="images/clusters.svg" width="1035" height="450" loading="lazy" alt="Three similarity tables of 30 clusters. After reordering, the table of the text clusters resembles that of the image clusters."></a>
+  <figcaption><b>Fig. 2.</b> Matching clusters on Flickr30k. Each square is the similarity of two clusters. <b>A</b> is the image table \(K_X\). <b>B</b> is the text table \(K_Y\), with the clusters in an arbitrary order. <b>C</b> is \(P K_Y P^\top\), the same table as B after the search has reordered it to look like A.</figcaption>
+</figure>
+
+<h3 id="step-refine">Refining the assignments<a class="hash" href="#step-refine" aria-label="Link to this section">#</a></h3>
+
+<p>Thirty matched clusters only give a coarse rotation. Refinement improves it on the single photos and texts, by repeating two steps.</p>
+
+<p><b>Match.</b> Rotate the images with the current \(W\) and match them to the texts they are now most similar to. This gives a new matching \(T\). In GeoWarP this is done with Hungarian matching.</p>
+
+<p><b>Rotate.</b> Fit a new rotation to those matches:</p>
+
+<div class="eq">\[
+X^\top T\, Y = U \Sigma V^\top, \qquad W \gets \operatorname{Polar}\!\left(X^\top T\, Y\right) = U V^\top
+\]</div>
+
+<p>The matrix \(X^\top T\, Y\) adds up all matched pairs, and records which image directions go with which text directions. It is not a rotation yet, because it also stretches some directions more than others. The singular value decomposition puts that stretch in \(\Sigma\), and Polar leaves it out. What remains, \(U V^\top\), is the rotation that brings the matched images and texts as close together as possible.</p>
+
+<p> This works even when many matches are wrong. Correct matches agree on the rotation, so they add up, while wrong matches partly cancel out. Because \(W\) is orthogonal, it also keeps the distances between the images the same, so it cannot bend the image space to fit the mistakes. A better rotation gives a better matching, and the two steps repeat. <a href="https://arxiv.org/abs/1805.11222">Grave et al. (2019)</a> solve Wasserstein Procrustes in this alternating way to translate words without a dictionary. <a href="https://arxiv.org/abs/1710.04087">Conneau et al. (2018)</a> use a similar refinement, but match words by nearest neighbours instead of optimal transport.</p>
+
+<h2 id="original">The original algorithm<a class="hash" href="#original" aria-label="Link to this section">#</a></h2>
+
+<p>GeoWarP by <a href="https://arxiv.org/abs/2610.09411">Schnaus et al. (2026)</a> turns these two steps into an algorithm. The rough starting guess is done in Algorithm 2, then refinement is performed iteratively.</p>
+
+<figure class="wide">
+  <div class="algos">
+<pre class="algorithm">
+\begin{algorithm}
+\caption{GeoWarP (Schnaus et al., 2026)}
+\begin{algorithmic}
+\INPUT $X \in \mathbb{R}^{n \times d_X}$ and $Y \in \mathbb{R}^{m \times d_Y}$ from one encoder per side, $C = 30$, $S = 30$, $b = 10^4$, $R = 100$
+\OUTPUT rotation $W$
+\STATE $T \gets$ \CALL{GeometricInit}{$X, Y, C, S, b$}
+\STATE $W \gets \operatorname{Polar}(X^\top T Y)$
+\FOR{$r = 1, \dots, R$}
+  \STATE $X_B, Y_B \gets$ random batches of $b$ items
+  \STATE $T \gets \operatorname{Hungarian}(X_B W Y_B^\top)$
+  \STATE $W \gets \operatorname{Polar}(X_B^\top T Y_B)$
+\ENDFOR
+\RETURN $W$
+\end{algorithmic}
+\end{algorithm}
+</pre>
+<pre class="algorithm">
+\begin{algorithm}
+\caption{GeometricInit (Schnaus et al., 2026)}
+\begin{algorithmic}
+\INPUT $X$, $Y$, $C$, $S$, $b$
+\OUTPUT matching $T \in \mathbb{R}^{n \times m}$
+\FOR{$s = 1, \dots, S$}
+  \STATE $X_B, Y_B \gets$ random batches of $b$ items
+  \STATE $A_s \gets \text{k-means}(X_B, C)$; $B_s \gets \text{k-means}(Y_B, C)$
+  \STATE $P_s \gets \operatorname{arg\,max}_{P} J(P)$
+\ENDFOR
+\STATE $M \gets \frac{1}{SC} \sum_{s} A_s^\top P_s B_s$
+\STATE $T \gets \operatorname{Hungarian}(X M Y^\top)$ in blocks of $b$
+\RETURN $T$
+\end{algorithmic}
+\end{algorithm}
+</pre>
+  </div>
+  <figcaption><b>Fig. 3.</b> GeoWarP by <a href="https://arxiv.org/abs/2610.09411">Schnaus et al. (2026)</a>, in a shorter form and without the optional terms for known pairs. <b>GeometricInit</b> matches the clusters of both sides \(S\) times and averages the results into one matching \(T\). <b>GeoWarP</b> turns \(T\) into a rotation \(W\) and refines it.</figcaption>
+</figure>
+
+<p><b>GeometricInit</b> makes the rough guess. One clustering can be unlucky, so it repeats the cluster matching \(S = 30\) times, each time on new random batches. \(A_s\) and \(B_s\) hold the \(C = 30\) cluster centres of the two sides, and \(P_s\) is the best order it finds. Line 5 averages all repeats into one matrix \(M\), a rough map from images to captions. The scores \(X M Y^\top\) then match single images to single captions, which gives the first matching \(T\).</p>
+
+<p><b>GeoWarP</b> fits a rotation \(W\) to that matching and refines it for \(R = 100\) rounds. Every round draws new batches \(X_B\) and \(Y_B\), matches them with the current \(W\), and fits a new \(W\) to the matches. Hungarian matching is a method that finds the best one-to-one matching, so every image gets exactly one caption.</p>
+
+<p>Everything here depends on a <b>single start</b>, the average \(M\). The next two sections look at what happens when that start is good, and when it is not.</p>
+
+<h2 id="refinement">Refinement needs a decent start<a class="hash" href="#refinement" aria-label="Link to this section">#</a></h2>
+
+<p>Refinement can only improve a rotation that is already roughly right. You can try it below, in two dimensions instead of 768. The blue dots are photos and the orange squares are captions, each drawn separately, so no dot has its own square. The method sees only the points. The labels are there for you.</p>
+
+<figure>
+  <div class="toy">
+    <div class="legend">
+      <span><svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.5" fill="#2a78d6"/></svg>photos</span>
+      <span><svg viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" fill="none" stroke="#eb6834" stroke-width="2"/></svg>captions</span>
+      <span><svg viewBox="0 0 12 12"><path d="M1 11 11 1" stroke="#444" stroke-width="1.5"/></svg>matches, darker is stronger</span>
+    </div>
+    <svg id="toy" viewBox="-170 -160 340 320" role="img" aria-label="A cloud of photos that rotates over a cloud of captions, with five topics in each"></svg>
+    <div class="controls">
+      <label>Start <input id="angle" type="range" min="-180" max="180" step="1" value="120"><output id="degrees" for="angle">120°</output></label>
+      <button id="refine" type="button">Refine</button>
+    </div>
+    <p id="verdict" role="status">Pick a starting rotation and press Refine.</p>
+  </div>
+  <figcaption><b>Fig. 4.</b> Refinement on a toy problem, with a soft matching. Every photo spreads its weight over the captions near it, and the darker the line, the more weight. 0° is the correct rotation. The five topics lie almost evenly on a ring, which makes wrong answers easy to find.</figcaption>
+</figure>
+
+<p>Does the start matter as much on real data? I tested refinement from two kinds of starts, using the soft version that I explain <a href="#refine-soft">below</a>. Fig. 5 shows both.</p>
+
+<p><b>The best possible start (left).</b> Here I start from a rotation fitted on all true pairs, and refine it without having access to those pairs. On Flickr30k, Recall@5 drops from 87% to 60% and then levels off. Recall@5 is how often the right caption is in the top-5. This happens because no photo has its own caption in the data, so refinement matches it to the captions of similar photos. The rotation that fits these similar captions best is close to the true one, but not the same.</p>
+
+<figure class="wide">
+  <a class="scroll" style="display:block" href="images/refinement.svg"><img src="images/refinement.svg" width="1720" height="700" loading="lazy" alt="Two line charts of Recall@5. Left, it drops from the paired map and then levels off. Right, it rises steeply up to about 30 true pairs and then levels off."></a>
+  <figcaption><b>Fig. 5.</b> Left: refinement started from the best possible place, a map fitted on all true pairs. Right: where refinement ends, against the number of true pairs behind the start. Recall@5 is how often the right match is in the top-5.</figcaption>
+</figure>
+
+<p><b>Worse starts (right).</b> Next, I fit the start on only a few true pairs. The panel shows where refinement ends. With 5 pairs the start is too far off, and Flickr30k ends at only 8%. With 30 pairs it ends at 53%, close to the 60% the left side converged to.</p>
+
+<p>So a good map exists on every dataset, and refinement stays near it. The search only has to find a start that is worth about 30 pairs.</p>
+
+<h2 id="search">The initialization often fails<a class="hash" href="#search" aria-label="Link to this section">#</a></h2>
+
+<p>The search has to find a good initialization, because refinement cannot fix a bad initialization. Two things go wrong when it matches clusters.</p>
+
+<p><b>The score prefers wrong answers.</b> Using true pairs, I worked out the correct matching of the clusters and compared its score with that of the matching the search picks. The wrong one scores higher on all eight datasets. On Flickr30k it is 0.823 against 0.746 for the correct matching. Searching harder for a higher score would not help, because the best score is in the wrong place.</p>
+
+<p><b>Averaging can lose a correct matching.</b> Line 5 of GeometricInit averages all matchings, so that their mistakes cancel out. This fails when most of the matchings are wrong. On CC12M with short descriptions, the average of 128 matchings has a Recall@5 of at most 0.3%. The best single matching among those 128 reaches 49 to 53%.</p>
+
+<h2 id="fix">SinkSieve filters out the bad starts<a class="hash" href="#fix" aria-label="Link to this section">#</a></h2>
+
+<p>My version changes both. It does not average the matchings, but turns every matching into its own start. It then compares these starts on single photos and captions instead of clusters, and keeps the best one. I call it <b>SinkSieve</b>. <i>Sink</i> stands for Sinkhorn, the soft matching in the refinement. <i>Sieve</i> stands for SuccessiveHalving by <a href="https://arxiv.org/abs/1502.07943">Jamieson and Talwalkar (2016)</a>. It halves the number of starts in every stage, until 16 are left, and then keeps the best one.</p>
+
+<figure class="wide">
+  <div class="algos">
+<pre class="algorithm">
+\begin{algorithm}
+\caption{SinkSieve}
+\begin{algorithmic}
+\INPUT $X$ and $Y$ from one encoder per side, or several pooled, $C = 30$, $S = 512$, $b = 10^4$, $R = 32$
+\OUTPUT rotation $W$
+\STATE $X_t, X_v, Y_t, Y_v \gets$ \CALL{Split}{$X, Y$} \COMMENT{hold out a random quarter} % new
+\STATE $\{W_s\}_{s=1}^S \gets$ \CALL{GeometricInit*}{$X_t, Y_t, C, S, b$} % new
+\STATE $W \gets$ \CALL{SuccessiveHalving}{$\{W_s\}, X_t, X_v, Y_t, Y_v, R$} % new
+\FOR{$i = 1, \dots, 6$} % new
+  \STATE $W \gets$ \CALL{Refine}{$X, Y, W, R$} % new
+\ENDFOR
+\RETURN $W$
+\FUNCTION{Refine}{$X, Y, W, K$}
+  \FOR{$r = 1, \dots, K$}
+    \STATE $X_B, Y_B \gets$ random batches of $b$ items
+    \STATE $T \gets \operatorname{Sinkhorn}_{\varepsilon}(X_B W Y_B^\top)$ % new
+    \STATE $W \gets \operatorname{Polar}(X_B^\top T Y_B)$
+  \ENDFOR
+  \RETURN $W$
+\ENDFUNCTION
+\end{algorithmic}
+\end{algorithm}
+</pre>
+<div>
+<pre class="algorithm">
+\begin{algorithm}
+\caption{GeometricInit* (not averaged)}
+\begin{algorithmic}
+\INPUT $X$, $Y$, $C$, $S$, $b$
+\OUTPUT rotations $\{W_s\}_{s=1}^S$, one per matching
+\FOR{$s = 1, \dots, S$}
+  \STATE $X_B, Y_B \gets$ random batches of $b$ items
+  \STATE $A_s \gets \text{k-means}(X_B, C)$; $B_s \gets \text{k-means}(Y_B, C)$
+  \STATE $P_s \gets \operatorname{arg\,max}_{P} J(P)$
+  \STATE $W_s \gets \operatorname{Polar}(A_s^\top P_s B_s)$ % new
+\ENDFOR
+\RETURN $\{W_s\}_{s=1}^S$ % new
+\end{algorithmic}
+\end{algorithm}
+</pre>
+<pre class="algorithm">
+\begin{algorithm}
+\caption{SuccessiveHalving}
+\begin{algorithmic}
+\INPUT rotations $\{W_s\}_{s=1}^S$, $X_t$, $X_v$, $Y_t$, $Y_v$, $R$
+\OUTPUT best rotation $W_{s^*}$
+\STATE $\mathcal{I} \gets \{1, \dots, S\}$ % new
+\FOR{$K = 2, 4, 8, 16, 32, R$} % new
+  \FOR{$s \in \mathcal{I}$} % new
+    \STATE $W_s \gets$ \CALL{Refine}{$X_t, Y_t, W_s, K$} % new
+    \STATE $G \gets X_v W_s Y_v^\top$ \COMMENT{similarities} % new
+    \STATE $T \gets \operatorname{Sinkhorn}_{\varepsilon}(G)$ \COMMENT{matches} % new
+    \STATE $\mu_i, \sigma_i \gets$ mean and std of row $i$ of $G$ % new
+    \STATE $z_s \gets \dfrac{1}{n} \displaystyle\sum_{i=1}^{n} \dfrac{\sum_j T_{ij} G_{ij} - \mu_i}{\sigma_i}$ % new
+  \ENDFOR
+  \STATE $\mathcal{I} \gets$ \CALL{BestHalf}{$\mathcal{I}, z$} % new
+\ENDFOR
+\STATE $s^* \gets \operatorname{arg\,max}_{s \in \mathcal{I}} z_s$ % new
+\RETURN $W_{s^*}$ % new
+\end{algorithmic}
+\end{algorithm}
+</pre>
+</div>
+  </div>
+  <figcaption><b>Fig. 6.</b> SinkSieve, also without pairs. Green lines are what it adds to or changes in GeoWarP (Fig. 3). <b>SuccessiveHalving</b> comes from <a href="https://arxiv.org/abs/1502.07943">Jamieson and Talwalkar (2016)</a> and Sinkhorn from <a href="https://arxiv.org/abs/1306.0895">Cuturi (2013)</a>. \(\mathcal{I}\) holds the maps that are still in the running. Some settings are left out, for example that all stages of SuccessiveHalving but the last only use the main directions of the data. In Refine, \(\varepsilon\) falls from 0.012 to 0.0042, and each of the six final passes fits its \(W\) to its last 20 matchings together.</figcaption>
+</figure>
+
+<p>SinkSieve (Algorithm 3) has four steps:</p>
+<ol>
+  <li><b>Split.</b> Set a random quarter of the images and texts aside, \(X_v\) and \(Y_v\), as validation data. They are only used to compare maps. The search uses the rest, \(X_t\) and \(Y_t\), as "training" data. No photo has its own caption in either part, so the comparison uses no pairs.</li>
+  <li><b>GeometricInit*.</b> Match clusters as in GeoWarP, but \(S = 512\) times and without the average. Line 5 of Algorithm 4 turns every matching into its own rotation \(W_s\).</li>
+  <li><b>SuccessiveHalving.</b> Refine the 512 rotations in stages, and drop the worse half each stage. Keep the best of the last 16.</li>
+  <li><b>Refine.</b> Refine the best rotation on all items, six times in a row.</li>
+</ol>
+
+<p>\(X\) and \(Y\) can come from one encoder per side, or from several encoders that are pooled into one space. Pooling is the idea behind ConsensusAlign by <a href="https://arxiv.org/abs/2611.28753">Yin et al. (2026)</a>. Every encoder makes its own mistakes, and together they give a steadier picture of what is similar. For retrieval, I found that replacing the final rotation with canonical correlation analysis (CCA) can give more weight to the directions that both sides share and improve performance.</p>
+
+<h3 id="halving">SuccessiveHalving<a class="hash" href="#halving" aria-label="Link to this section">#</a></h3>
+
+<p>Many of the 512 starts are bad, and refining all of them fully would take too long. So every start first gets only \(K = 2\) rounds of refinement. The better half stays and gets 4 rounds, the better half of those gets 8, and so on. After five stages 16 maps are left. They get a full refinement of \(R = 32\) rounds, and the best one wins. Each of the five stages costs about the same, because half as many maps get twice as many rounds.</p>
+
+<p>To drop the worse half, the method has to recognise a good map without having a single image-caption pair. It checks how far the matched captions of a photo stand out from all the other captions. The better the rotation, the further they stand out. Lines 5 to 8 of Algorithm 5 measure this with the \(z_s\) score, using the held-out set:</p>
+
+<div class="eq">\[
+G = X_v W_s Y_v^\top, \qquad T = \operatorname{Sinkhorn}_{\varepsilon}(G), \qquad
+z_s = \frac{1}{n} \sum_{i=1}^{n} \frac{\sum_j T_{ij}\, G_{ij} - \mu_i}{\sigma_i}
+\]</div>
+
+<p>Here \(G_{ij}\) is the similarity between held-out image \(i\) and held-out text \(j\), and \(\mu_i\) and \(\sigma_i\) are the mean and standard deviation of image \(i\)'s similarities to all texts. The fraction says how far the matched texts of image \(i\) stand out from all texts, in standard deviations. The score \(z_s\) is the average over all \(n\) held-out images, and BestHalf keeps the maps with the highest scores.</p>
+
+<figure>
+  <img src="images/score.svg" width="754" height="480" loading="lazy" style="display:block; width:min(520px, 100%); height:auto; margin:auto" alt="Histogram of the similarities between one held-out image and all held-out texts. The matched text lies 4.4 standard deviations above the mean.">
+  <figcaption><b>Fig. 7.</b> The score of one real held-out photo from Flickr30k. Its matched caption lies 4.4 standard deviations above the mean over all 3,625 held-out captions. The further to the right, the better.</figcaption>
+</figure>
+
+<h3 id="refine-soft">Sinkhorn refinement<a class="hash" href="#refine-soft" aria-label="Link to this section">#</a></h3>
+
+<p>Refine is the same loop as in GeoWarP, with one change. Hungarian gives every image exactly one caption. I use Sinkhorn, which applies soft matching:</p>
+
+<div class="eq">\[
+\begin{aligned}
+T &\gets \operatorname{Sinkhorn}_{\varepsilon}\!\left(X_B W Y_B^\top\right) \\
+W &\gets \operatorname{Polar}\!\left(X_B^\top T\, Y_B\right)
+\end{aligned}
+\]</div>
+
+<p>An image can spread its weight over several captions, and a smaller \(\varepsilon\) makes the matching sharper. Every pass starts soft and ends sharp. Sinkhorn also gives every image and every text the same total weight, so a few popular captions cannot attract all the images.</p>
+
+<h2 id="results">Does it work?<a class="hash" href="#results" aria-label="Link to this section">#</a></h2>
+
+<p>I tested SinkSieve on eight datasets of image-caption pairs for 4 seeds each:</p>
+<ul>
+  <li><b>COCO</b> by <a href="https://arxiv.org/abs/1405.0312">Lin et al. (2014)</a> and <b>Flickr30k</b> by <a href="https://aclanthology.org/Q14-1006/">Young et al. (2014)</a> have captions written by people.</li>
+  <li><b>CC12M</b> by <a href="https://arxiv.org/abs/2102.08981">Changpinyo et al. (2021)</a> has photos from the web, with three types of descriptions: the original web text, and a short and a long description written by a vision-language model.</li>
+  <li><b>Open Images</b> has captions transcribed from spoken descriptions, by <a href="https://arxiv.org/abs/1912.03098">Pont-Tuset et al. (2020)</a>.</li>
+  <li><b>TextCaps</b> by <a href="https://arxiv.org/abs/2003.12462">Sidorov et al. (2020)</a> has captions that mention words visible in the photo, such as the name on a street sign.</li>
+  <li><b>VizWiz</b> by <a href="https://arxiv.org/abs/2002.08565">Gurari et al. (2020)</a> has photos taken by people who are blind, with captions written by others.</li>
+</ul>
+
+<p>For the photos I pool four encoders: DINOv2-B and DINOv2-G by <a href="https://arxiv.org/abs/2304.07193">Oquab et al. (2024)</a>, and DINOv3-L and DINOv3-H+ by <a href="https://arxiv.org/abs/2508.10104">Siméoni et al. (2025)</a>. For the captions I pool three: MPNet by <a href="https://arxiv.org/abs/2004.09297">Song et al. (2020)</a>, Qwen3-Embedding-8B by <a href="https://arxiv.org/abs/2506.05176">Zhang et al. (2025)</a> and Platonic-JEPA by <a href="https://arxiv.org/abs/2611.41696">Balestriero and LeCun (2026)</a>. For COCO I use embeddings published by <a href="https://arxiv.org/abs/2610.09411">Schnaus et al. (2026)</a>: seven sets for the photos and three for the captions. With one encoder per side, I use DINOv2-G and MPNet. The test has 5,000 held-out pairs, except for TextCaps (3,166) and Flickr30k (1,000). A smaller test is easier, so compare methods within a dataset, not datasets with each other.</p>
+
+<figure class="wide">
+  <a class="scroll hang" style="display:block" href="images/results.svg?v=2"><img src="images/results.svg?v=2" width="1681" height="1256" loading="lazy" alt="Dot plot of Recall@5 on eight datasets. With several encoders per side, the SinkSieve dots lie to the right of both earlier methods and to the left of the maps fitted on true pairs. With one encoder per side, SinkSieve fails on Flickr30k."></a>
+  <figcaption><b>Fig. 8.</b> Recall@5 without pairs. Each dot is one of four seeds. Diamonds use one encoder per side: DINOv3-L and MPNet, or DINOv2-G and MPNet on COCO. Circles use the pooled encoders. The vertical lines are maps fitted on true pairs. Everything is a rotation unless it says CCA.</figcaption>
+</figure>
+
+<p><b>One encoder per side.</b> GeoWarP averages about 10% on COCO and TextCaps, and less than 5% on the other six datasets. SinkSieve gets 25 to 67% on seven of the eight. On Flickr30k both fail, with about 1%. None of the 512 starts was good enough to refine, so SuccessiveHalving had nothing to choose from.</p>
+
+<p><b>Pooled encoders per side.</b> Pooling fixes Flickr30k, where SinkSieve goes from 1 to 56%, and helps a lot on COCO, from 25 to 47%. On the other datasets it adds at most 7 points. ConsensusAlign uses the same pooled encoders. It does well on COCO, with 40%, but gets 3% or less on TextCaps and all three versions of CC12M. On every dataset, the worst seed of SinkSieve is better than the best seed of ConsensusAlign.</p>
+
+<p><b>Compared with true pairs.</b> The rotation found by SinkSieve reaches 60 to 90% of the Recall@5 of a rotation fitted on true pairs. CCA adds another 4 to 9 points, which brings SinkSieve to between 34 and 78%. Guessing would give 0.1 to 0.5%. There is still a gap of 10 to 29 points to CCA fitted on true pairs, so pairs remain worth having.</p>
+
+<p>MPNet saw captions of COCO and Flickr30k in training, but not the photos. The results also depend slightly on the GPU, because small rounding differences can change the matching.</p>
+
+<p>The <a href="#appendix">appendix</a> has the Recall@5 of every method on every dataset, and the FOSCTTM score of the same runs.</p>
+
+<h3 id="captions">What captions are chosen?<a class="hash" href="#captions" aria-label="Link to this section">#</a></h3>
+<p>Fig. 9 shows the caption that SinkSieve picks for eight photos from the Flickr30k test set. It chooses from all 1,000 captions in that set. I took the photos at equal steps through the set, so they are not selected for good results.</p>
+
+<figure class="wide">
+  <div class="cards">
+    <div><img src="images/flickr_1039637574.jpg" alt="Test photo 0" loading="lazy">
+      <p class="rank">True caption at rank 2</p>
+      <p>An Asian bride, wearing a white wedding dress, is holding a bouquet of flowers while her bridesmaids are standing in the background.</p>
+      <p class="true">True: A bride in a light pink dress poses for a picture with male relatives and is being photographed by a man in a cream shirt with white pants.</p></div>
+    <div><img src="images/flickr_4103236953.jpg" alt="Test photo 142" loading="lazy">
+      <p class="rank">True caption at rank 4</p>
+      <p>A man and a woman holding two young boys are sitting on a park bench, posing for a photograph.</p>
+      <p class="true">True: These children are gathered together writing notes related to a field trip.</p></div>
+    <div><img src="images/flickr_2433175169.jpg" alt="Test photo 285" loading="lazy">
+      <p class="rank">True caption at rank 7</p>
+      <p>A lone person jumping through the air from one snowy mountain to another.</p>
+      <p class="true">True: The man is standing on a stone stump on top of a hill with his arms outstretched.</p></div>
+    <div><img src="images/flickr_4931239366.jpg" alt="Test photo 428" loading="lazy">
+      <p class="rank hit">Its own caption</p>
+      <p>Two men who are riding on two horses both are trying to rope a bull in a rodeo.</p></div>
+    <div><img src="images/flickr_3031792444.jpg" alt="Test photo 570" loading="lazy">
+      <p class="rank hit">Its own caption</p>
+      <p>A group of costumed adults, including a devil and a sorcerer, look on as a man dressed as a sea captain speaks into a microphone while standing next to a man in a brown suit who is holding a large fruit basket.</p></div>
+    <div><img src="images/flickr_5323049335.jpg" alt="Test photo 713" loading="lazy">
+      <p class="rank hit">Its own caption</p>
+      <p>A snowboarder is catching air on a snowy hill while wearing protective snow gear.</p></div>
+    <div><img src="images/flickr_3206999917.jpg" alt="Test photo 856" loading="lazy">
+      <p class="rank hit">Its own caption</p>
+      <p>A black, white and brown dog waking in the snow with a red toy in its mouth near an icey tree.</p></div>
+    <div><img src="images/flickr_97234558.jpg" alt="Test photo 999" loading="lazy">
+      <p class="rank">True caption at rank 2</p>
+      <p>A small child in water with a splash encircling him while the white clouds float over the mountains.</p>
+      <p class="true">True: A young girl wades out into the water wearing safety floatation devices on her arms.</p></div>
+  </div>
+  <figcaption><b>Fig. 9.</b> Captions picked by SinkSieve for eight Flickr30k photos, without using any pairs. Over all 1,000 test photos, the true caption is in the top-5 for 69%. With a map fitted on true pairs that is 94%.</figcaption>
+</figure>
+
+<p>The four misses are mostly fair mistakes, describing scenes relatively close to the true scene. The picked captions describe a different wedding, a family on a park bench, another lone person on a mountain, and another child in the water.</p>
+
+<h3 id="classify">Classifying photos without labels<a class="hash" href="#classify" aria-label="Link to this section">#</a></h3>
+
+<p>The found map can also classify images without any labelled examples. I test this on CIFAR-10 and CIFAR-100 by <a href="https://www.cs.toronto.edu/~kriz/cifar.html">Krizhevsky (2009)</a>, which have 10 and 100 classes. The map is fitted on COCO without pairs, so it has not seen a CIFAR photo. I write 18 sentences for each class, such as "a photo of a cat", and average their embeddings. Each photo then gets the class with the most similar embedding.</p>
+  
+<p>This experiment comes from <a href="https://arxiv.org/abs/2610.09411">Schnaus et al. (2026)</a>, and I use the same encoders. The seven image encoders are versions of DINOv2, DINOv3, Franca by <a href="https://arxiv.org/abs/2507.14137">Venkataramanan et al. (2025)</a>, and iBOT by <a href="https://arxiv.org/abs/2111.07832">Zhou et al. (2022)</a>. The three text encoders are MPNet, Qwen3-Embedding-8B, and the language model Qwen3-8B by <a href="https://arxiv.org/abs/2505.09388">Yang et al. (2025)</a>. I fit a rotation for each of the 21 pairs of an image encoder and a text encoder.</p>
+
+<figure>
+  <a class="scroll" style="display:block" href="images/cifar.svg"><img src="images/cifar.svg" width="705" height="400" loading="lazy" alt="Dot plot of the accuracy on CIFAR-10 and CIFAR-100 for seven image encoders. SinkSieve lies to the right of GeoWarP for every encoder. With iBOT B/16, both are close to guessing."></a>
+  <figcaption><b>Fig. 10.</b> Accuracy on 50,000 photos each from CIFAR-10 and CIFAR-100, with rotations fitted on COCO without pairs. Every run uses one image encoder and one text encoder. The diamond is the average accuracy over three text encoders, and the line runs from the lowest to the highest. Both methods are averaged over five seeds. The GeoWarP numbers are from <a href="https://arxiv.org/abs/2610.09411">Schnaus et al. (2026)</a>.</figcaption>
+</figure>
+
+<p>SinkSieve scores higher on average for all seven image encoders. Over all 21 encoder pairs, it gets 61% on CIFAR-10 and 50% on CIFAR-100, against 47% and 30% for GeoWarP. With iBOT B/16, both methods stay close to guessing. The <a href="#appendix">appendix</a> has the numbers of every pair.</p>
+
+<h3 id="objects">The same rotation also finds objects in a photo<a class="hash" href="#objects" aria-label="Link to this section">#</a></h3>
+
+<p>SinkSieve fits its rotation on whole photos, with one embedding per photo. DINOv3 also gives an embedding for every patch of 16x16 pixels. I apply the same rotation to these patches, without fitting anything again. Then I compare each patch with a sentence such as "a photo of a car". The patches with the highest similarity show where the car is.</p>
+
+<figure class="wide">
+  <a class="scroll" style="display:block" href="images/heatmaps.jpg?v=2"><img src="images/heatmaps.jpg?v=2" width="1632" height="948" loading="lazy" alt="Six photos with the true region of an object and the heatmaps of SinkSieve and of ClearCLIP."></a>
+  <figcaption><b>Fig. 11.</b> Where SinkSieve and ClearCLIP find an object in the ADE20K image segmentation dataset. I chose these six: three that both find, two that only SinkSieve finds (painting, bench), and one that only ClearCLIP finds (hill).</figcaption>
+</figure>
+
+<p>I compared it with ClearCLIP by <a href="https://arxiv.org/abs/2407.12442">Lan et al. (2024)</a>, which gets its heatmaps from a CLIP model by <a href="https://arxiv.org/abs/2103.00020">Radford et al. (2021)</a> trained on 400 million image-text pairs. I test both on ADE20K by <a href="https://doi.org/10.1109/CVPR.2017.544">Zhou et al. (2017)</a>, RefCOCO by <a href="https://arxiv.org/abs/1608.00272">Yu et al. (2016)</a>, and VOC 2012 by <a href="https://doi.org/10.1007/s11263-009-0275-4">Everingham et al. (2010)</a>. The score is the AUC of the heatmap: the chance that a pixel inside the object has a higher similarity than a pixel outside it. A score of 0.5 is guessing, and 1 is perfect.</p>
+
+<figure>
+<div class="scroll">
+<table>
+  <thead><tr><th>Benchmark</th><th>SinkSieve, no pairs</th><th>ClearCLIP</th><th>Rotation fitted on true pairs</th></tr></thead>
+  <tbody>
+    <tr><td>ADE20K</td><td><b>0.896</b></td><td>0.870</td><td>0.907</td></tr>
+    <tr><td>RefCOCO</td><td><b>0.796</b></td><td>0.779</td><td>0.795</td></tr>
+    <tr><td>VOC 2012</td><td>0.854</td><td><b>0.894</b></td><td>0.884</td></tr>
+  </tbody>
+</table>
+</div>
+<figcaption><b>Table 1.</b> How well the heatmaps find an object, measured as AUC. Every score is measured over 1,000 images and SinkSieve is averaged over four seeds. Bold marks the better one of SinkSieve and ClearCLIP. The last column is a reference: a rotation fitted on the true pairs of CC12M.</figcaption>
+</figure>
+<p style="margin-top:18px">SinkSieve wins on two of three, without having seen a single pair. ClearCLIP uses a ViT-B/16 encoder, while SinkSieve uses DINOv3-L.</p>
+
+<h2 id="summary">Summary<a class="hash" href="#summary" aria-label="Link to this section">#</a></h2>
+<ul>
+  <li><b>A good rotation exists on all eight datasets.</b> Fitted on true pairs, it reaches a Recall@5 of 43 to 87%. Without pairs, you first need a start that is good enough to refine.</li>
+  <li><b>Compare starts on single images and captions, not on clusters.</b> On all eight datasets, the cluster score ranks a wrong matching above the correct one.</li>
+  <li><b>Do not average the starts.</b> On the short descriptions of CC12M, the average of 128 matchings has a Recall@5 of at most 0.3%. The best single matching reaches 49 to 53%.</li>
+  <li><b>Extra: If you have pairs from a similar dataset, use them.</b> On Flickr30k, a rotation fitted on pairs from CC12M reaches 76%. SinkSieve, fitted on Flickr30k without pairs, reaches 56%.</li>
+</ul>
+<p>If you want to try your own embeddings, the <a href="https://github.com/RobvanGastel/prh-match-without-pairs">code</a> takes any set of image and text embeddings.</p>
+
+<h2 id="citation">Citation<a class="hash" href="#citation" aria-label="Link to this section">#</a></h2>
+<p>Cited as:</p>
+<blockquote>Van Gastel, Rob. (Dec 2026). Matching Images and Text Without a Single Pair. https://robvangastel.github.io/match-without-pairs/.</blockquote>
+<p>Or use the BibTeX citation:</p>
+<pre>@article{vangastel2026pairs,
+  title  = "Matching Images and Text Without a Single Pair",
+  author = "van Gastel, Rob",
+  year   = "2026",
+  month  = "Dec",
+  url    = "https://robvangastel.github.io/match-without-pairs/"
+}</pre>
+
+<h2 id="appendix">Appendix: all results<a class="hash" href="#appendix" aria-label="Link to this section">#</a></h2>
+<!-- appendix tables: a script writes the rows of these two tables -->
+<figure class="wide">
+<div class="scroll">
+<table class="seeds">
+  <thead><tr><th>Dataset</th><th>GeoWarP</th><th>SinkSieve, one encoder</th><th>ConsensusAlign</th><th>SinkSieve</th><th>SinkSieve, CCA</th><th>True pairs</th><th>True pairs, CCA</th></tr></thead>
+  <tbody>
+    <tr><td>Open Images</td><td>0.1 ± 0.1</td><td>25.6 ± 1.3</td><td>15.4 ± 9.4</td><td>32.1 ± 0.5</td><td>36.5 ± 0.3</td><td>43.1</td><td>53.3</td></tr>
+    <tr><td>TextCaps</td><td>11.4 ± 8.5</td><td>28.5 ± 3.8</td><td>0.4 ± 0.3</td><td>30.6 ± 2.9</td><td>35.1 ± 3.6</td><td>50.8</td><td>61.3</td></tr>
+    <tr><td>VizWiz</td><td>2.5 ± 1.3</td><td>30.8 ± 2.1</td><td>8.9 ± 12.8</td><td>33.9 ± 1.9</td><td>38.6 ± 2.4</td><td>50.5</td><td>59.6</td></tr>
+    <tr><td>COCO</td><td>9.9 ± 8.2</td><td>25.3 ± 5.8</td><td>39.5 ± 3.2</td><td>46.7 ± 0.9</td><td>55.3 ± 1.0</td><td>57.4</td><td>69.8</td></tr>
+    <tr><td>Flickr30k</td><td>0.9 ± 0.5</td><td>1.3 ± 0.7</td><td>22.3 ± 9.2</td><td>55.9 ± 8.3</td><td>65.0 ± 9.2</td><td>87.4</td><td>93.8</td></tr>
+    <tr><td>CC12M, long</td><td>0.2 ± 0.2</td><td>66.5 ± 0.3</td><td>0.1 ± 0.0</td><td>71.0 ± 0.2</td><td>77.5 ± 0.2</td><td>79.3</td><td>87.5</td></tr>
+    <tr><td>CC12M, short</td><td>0.0 ± 0.0</td><td>59.9 ± 0.5</td><td>0.2 ± 0.3</td><td>64.8 ± 0.1</td><td>71.0 ± 0.2</td><td>74.1</td><td>82.5</td></tr>
+    <tr><td>CC12M, web text</td><td>4.7 ± 7.3</td><td>29.8 ± 0.8</td><td>3.0 ± 3.6</td><td>30.0 ± 2.3</td><td>34.2 ± 2.5</td><td>44.2</td><td>51.6</td></tr>
+  </tbody>
+</table>
+</div>
+<figcaption><b>Table A1.</b> The numbers behind Fig. 8: Recall@5 in percent. Each cell has the mean ± the standard deviation over four seeds. For true pairs, only the mean is shown. GeoWarP and "SinkSieve, one encoder" use one encoder per side for the matching. ConsensusAlign and the other SinkSieve columns use an encoder pool. Every column is a rotation unless it says CCA.</figcaption>
+</figure>
+
+<figure class="wide">
+<div class="scroll">
+<table class="seeds">
+  <thead><tr><th>Dataset</th><th>GeoWarP</th><th>SinkSieve, one encoder</th><th>ConsensusAlign</th><th>SinkSieve</th><th>SinkSieve, CCA</th><th>True pairs</th><th>True pairs, CCA</th></tr></thead>
+  <tbody>
+    <tr><td>Open Images</td><td>0.583 ± 0.012</td><td>0.022 ± 0.002</td><td>0.090 ± 0.063</td><td>0.016 ± 0.000</td><td>0.013 ± 0.000</td><td>0.010</td><td>0.006</td></tr>
+    <tr><td>TextCaps</td><td>0.159 ± 0.243</td><td>0.016 ± 0.004</td><td>0.416 ± 0.109</td><td>0.015 ± 0.005</td><td>0.016 ± 0.009</td><td>0.006</td><td>0.004</td></tr>
+    <tr><td>VizWiz</td><td>0.240 ± 0.068</td><td>0.018 ± 0.003</td><td>0.186 ± 0.111</td><td>0.016 ± 0.002</td><td>0.015 ± 0.004</td><td>0.009</td><td>0.006</td></tr>
+    <tr><td>COCO</td><td>0.108 ± 0.055</td><td>0.016 ± 0.006</td><td>0.010 ± 0.005</td><td>0.004 ± 0.000</td><td>0.003 ± 0.000</td><td>0.002</td><td>0.001</td></tr>
+    <tr><td>Flickr30k</td><td>0.443 ± 0.031</td><td>0.437 ± 0.061</td><td>0.139 ± 0.045</td><td>0.025 ± 0.008</td><td>0.017 ± 0.008</td><td>0.003</td><td>0.001</td></tr>
+    <tr><td>CC12M, long</td><td>0.550 ± 0.069</td><td>0.003 ± 0.000</td><td>0.539 ± 0.034</td><td>0.002 ± 0.000</td><td>0.001 ± 0.000</td><td>0.002</td><td>0.001</td></tr>
+    <tr><td>CC12M, short</td><td>0.589 ± 0.011</td><td>0.006 ± 0.000</td><td>0.534 ± 0.047</td><td>0.004 ± 0.000</td><td>0.002 ± 0.000</td><td>0.002</td><td>0.001</td></tr>
+    <tr><td>CC12M, web text</td><td>0.342 ± 0.180</td><td>0.035 ± 0.003</td><td>0.279 ± 0.190</td><td>0.037 ± 0.006</td><td>0.030 ± 0.006</td><td>0.015</td><td>0.010</td></tr>
+  </tbody>
+</table>
+</div>
+<figcaption><b>Table A2.</b> FOSCTTM for the same runs, lower is better. It is the share of captions that are closer to a photo than its own caption, averaged over all test photos. Each cell has the mean ± the standard deviation over four seeds. For true pairs, only the mean is shown. A perfect matching has 0, and guessing gives 0.5. <a href="https://arxiv.org/abs/2610.09411">Schnaus et al. (2026)</a> use this score.</figcaption>
+</figure>
+<!-- end of the appendix tables -->
+
+<figure class="wide">
+<div class="scroll">
+<table class="seeds">
+  <thead>
+    <tr><th style="border:0"></th><th colspan="2" style="border:0">MPNet</th><th colspan="2" style="border:0">Qwen3-Embedding-8B</th><th colspan="2" style="border:0">Qwen3-8B</th></tr>
+    <tr><th>Image encoder</th><th>GeoWarP</th><th>SinkSieve</th><th>GeoWarP</th><th>SinkSieve</th><th>GeoWarP</th><th>SinkSieve</th></tr>
+  </thead>
+  <tbody>
+    <tr><th colspan="7">CIFAR-10, top-1</th></tr>
+    <tr><td>DINOv3 7B/16</td><td>44</td><td>49.3 ± 7.7</td><td>41</td><td>52.2 ± 17.4</td><td>30</td><td>75.4 ± 9.5</td></tr>
+    <tr><td>Franca G/14 (CLS)</td><td>55</td><td>49.1 ± 9.7</td><td>50</td><td>65.2 ± 7.6</td><td>34</td><td>52.1 ± 9.6</td></tr>
+    <tr><td>Franca G/14 (mean)</td><td>48</td><td>66.6 ± 9.3</td><td>50</td><td>71.9 ± 4.5</td><td>53</td><td>85.7 ± 1.9</td></tr>
+    <tr><td>DINOv2 G/14</td><td>69</td><td>64.7 ± 3.1</td><td>49</td><td>76.6 ± 5.3</td><td>68</td><td>83.9 ± 0.8</td></tr>
+    <tr><td>DINOv2 B/14</td><td>70</td><td>73.8 ± 6.8</td><td>74</td><td>82.9 ± 3.6</td><td>80</td><td>83.1 ± 9.5</td></tr>
+    <tr><td>iBOT Swin-T</td><td>46</td><td>61.1 ± 13.7</td><td>49</td><td>67.5 ± 13.5</td><td>49</td><td>77.5 ± 0.9</td></tr>
+    <tr><td>iBOT B/16</td><td>10</td><td>12.6 ± 5.6</td><td>13</td><td>11.0 ± 4.0</td><td>12</td><td>17.7 ± 9.2</td></tr>
+    <tr><th colspan="7">CIFAR-100, top-5</th></tr>
+    <tr><td>DINOv3 7B/16</td><td>25</td><td>40.6 ± 8.8</td><td>23</td><td>45.9 ± 10.4</td><td>20</td><td>64.5 ± 4.6</td></tr>
+    <tr><td>Franca G/14 (CLS)</td><td>36</td><td>46.0 ± 3.2</td><td>36</td><td>51.7 ± 5.3</td><td>18</td><td>59.3 ± 9.5</td></tr>
+    <tr><td>Franca G/14 (mean)</td><td>32</td><td>54.4 ± 6.0</td><td>39</td><td>64.8 ± 2.8</td><td>37</td><td>76.9 ± 0.6</td></tr>
+    <tr><td>DINOv2 G/14</td><td>39</td><td>54.1 ± 6.8</td><td>37</td><td>57.8 ± 4.4</td><td>53</td><td>69.5 ± 0.6</td></tr>
+    <tr><td>DINOv2 B/14</td><td>46</td><td>57.0 ± 3.5</td><td>47</td><td>67.0 ± 3.0</td><td>58</td><td>72.1 ± 2.4</td></tr>
+    <tr><td>iBOT Swin-T</td><td>14</td><td>35.4 ± 2.8</td><td>23</td><td>45.9 ± 3.5</td><td>34</td><td>59.7 ± 0.9</td></tr>
+    <tr><td>iBOT B/16</td><td>5</td><td>7.7 ± 3.9</td><td>7</td><td>6.6 ± 3.8</td><td>5</td><td>9.6 ± 3.0</td></tr>
+  </tbody>
+</table>
+</div>
+<figcaption><b>Table A3.</b> The numbers behind Fig. 10: accuracy in percent for every pair of an image encoder and a text encoder. SinkSieve has the mean ± the standard deviation over five seeds. The GeoWarP numbers are the means published by <a href="https://arxiv.org/abs/2610.09411">Schnaus et al. (2026)</a>. Guessing gives 10% on CIFAR-10 and 5% on CIFAR-100.</figcaption>
+</figure>
+
+<h2 id="references">References<a class="hash" href="#references" aria-label="Link to this section">#</a></h2>
+<ul class="refs">
+  <li>Balestriero and LeCun (2026). <a href="https://arxiv.org/abs/2611.41696">Platonic Reasoning: Open-World Multimodal Reasoning Without Training on Paired Data</a>. arXiv.</li>
+  <li>Changpinyo et al. (2021). <a href="https://arxiv.org/abs/2102.08981">Conceptual 12M: Pushing Web-Scale Image-Text Pre-Training To Recognize Long-Tail Visual Concepts</a>. CVPR.</li>
+  <li>Conneau et al. (2018). <a href="https://arxiv.org/abs/1710.04087">Word Translation Without Parallel Data</a>. ICLR.</li>
+  <li>Cuturi (2013). <a href="https://arxiv.org/abs/1306.0895">Sinkhorn Distances: Lightspeed Computation of Optimal Transportation Distances</a>. NeurIPS.</li>
+  <li>Everingham et al. (2010). <a href="https://doi.org/10.1007/s11263-009-0275-4">The Pascal Visual Object Classes (VOC) Challenge</a>. IJCV.</li>
+  <li>Grave et al. (2019). <a href="https://arxiv.org/abs/1805.11222">Unsupervised Alignment of Embeddings with Wasserstein Procrustes</a>. AISTATS.</li>
+  <li>Gurari et al. (2020). <a href="https://arxiv.org/abs/2002.08565">Captioning Images Taken by People Who Are Blind</a>. ECCV.</li>
+  <li>Huh et al. (2024). <a href="https://arxiv.org/abs/2405.07987">The Platonic Representation Hypothesis</a>. ICML.</li>
+  <li>Jamieson and Talwalkar (2016). <a href="https://arxiv.org/abs/1502.07943">Non-stochastic Best Arm Identification and Hyperparameter Optimization</a>. AISTATS.</li>
+  <li>Krizhevsky (2009). <a href="https://www.cs.toronto.edu/~kriz/cifar.html">Learning Multiple Layers of Features from Tiny Images</a>. Technical report.</li>
+  <li>Lan et al. (2024). <a href="https://arxiv.org/abs/2407.12442">ClearCLIP: Decomposing CLIP Representations for Dense Vision-Language Inference</a>. ECCV.</li>
+  <li>Lin et al. (2014). <a href="https://arxiv.org/abs/1405.0312">Microsoft COCO: Common Objects in Context</a>. ECCV.</li>
+  <li>Oquab et al. (2024). <a href="https://arxiv.org/abs/2304.07193">DINOv2: Learning Robust Visual Features without Supervision</a>. TMLR.</li>
+  <li>Pont-Tuset et al. (2020). <a href="https://arxiv.org/abs/1912.03098">Connecting Vision and Language with Localized Narratives</a>. ECCV.</li>
+  <li>Radford et al. (2021). <a href="https://arxiv.org/abs/2103.00020">Learning Transferable Visual Models From Natural Language Supervision</a>. ICML.</li>
+  <li>Schnaus et al. (2026). <a href="https://arxiv.org/abs/2610.09411">Shared Geometry As A Rosetta Stone: Cross-Modal Alignment Without Paired Data</a>. arXiv.</li>
+  <li>Sidorov et al. (2020). <a href="https://arxiv.org/abs/2003.12462">TextCaps: A Dataset for Image Captioning with Reading Comprehension</a>. ECCV.</li>
+  <li>Siméoni et al. (2025). <a href="https://arxiv.org/abs/2508.10104">DINOv3</a>. arXiv.</li>
+  <li>Song et al. (2020). <a href="https://arxiv.org/abs/2004.09297">MPNet: Masked and Permuted Pre-training for Language Understanding</a>. NeurIPS.</li>
+  <li>Venkataramanan et al. (2025). <a href="https://arxiv.org/abs/2507.14137">Franca: Nested Matryoshka Clustering for Scalable Visual Representation Learning</a>. arXiv.</li>
+  <li>Yang et al. (2025). <a href="https://arxiv.org/abs/2505.09388">Qwen3 Technical Report</a>. arXiv.</li>
+  <li>Yin et al. (2026). <a href="https://arxiv.org/abs/2611.28753">From Pairwise to Collective: Encoder Collections Make Unpaired Vision-Language Alignment Reliable</a>. arXiv.</li>
+  <li>Young et al. (2014). <a href="https://aclanthology.org/Q14-1006/">From Image Descriptions to Visual Denotations: New Similarity Metrics for Semantic Inference over Event Descriptions</a>. TACL.</li>
+  <li>Yu et al. (2016). <a href="https://arxiv.org/abs/1608.00272">Modeling Context in Referring Expressions</a>. ECCV.</li>
+  <li>Zhang et al. (2025). <a href="https://arxiv.org/abs/2506.05176">Qwen3 Embedding: Advancing Text Embedding and Reranking Through Foundation Models</a>. arXiv.</li>
+  <li>Zhou et al. (2017). <a href="https://doi.org/10.1109/CVPR.2017.544">Scene Parsing through ADE20K Dataset</a>. CVPR.</li>
+  <li>Zhou et al. (2022). <a href="https://arxiv.org/abs/2111.07832">iBOT: Image BERT Pre-Training with Online Tokenizer</a>. ICLR.</li>
+</ul>
+</main>
+
+<footer><a href="../">← Rob van Gastel</a></footer>
+
+<!-- Formulas are LaTeX between \( \) in the text and \[ \] on their own line. Algorithms are LaTeX in pre.algorithm.
+     End a line of an algorithm with "% new" to give it a green background. -->
+<script src="math/katex.min.js"></script>
+<script src="math/auto-render.min.js"></script>
+<script src="math/pseudocode.min.js"></script>
+<script>
+document.querySelectorAll('.algos').forEach((box) => {
+  const isNew = [...box.querySelectorAll('pre.algorithm')].flatMap((e) => {
+    // The lines that get a number, in order.
+    const lines = e.textContent.split('\n').filter((l) => /^\s*\\(STATE|FOR|RETURN|FUNCTION)\b/.test(l));
+    e.textContent = e.textContent.replace(/ *% new *$/gm, '');
+    pseudocode.renderElement(e, { lineNumber: true, noEnd: true });
+    return lines.map((l) => /% new *$/.test(l));
+  });
+  box.querySelectorAll('.ps-linenum').forEach((n, i) => n.parentElement.classList.toggle('new', isNew[i]));
+});
+renderMathInElement(document.querySelector('main'), {
+  delimiters: [{ left: '\\[', right: '\\]', display: true }, { left: '\\(', right: '\\)', display: false }],
+  ignoredClasses: ['ps-root', 'toy'],
+});
+</script>
+<script>
+// The ribbon of the home page, as a band above the title. Click it for a new one.
+(() => {
+  const c = document.getElementById('ribbon'), x = c.getContext('2d'), f = 45, u = Math.PI * 2;
+  let r = 0, width = 0;
+  function draw() {
+    const pr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+    c.width = w * pr; c.height = h * pr; x.scale(pr, pr); x.globalAlpha = 0.6;
+    const next = (p) => { let t; do t = p + (Math.random() * 2 - 1) * f; while (t > h || t < 0); return t; };
+    const part = (a) => Math.round(Math.cos(a) * 127 + 128);
+    let a = { x: 0, y: h * .5 + f }, b = { x: 0, y: h * .5 - f };
+    while (b.x < w + f) {
+      const n = { x: b.x + (Math.random() * 2 - 0.25) * f, y: next(b.y) };
+      r += u / 50;
+      x.fillStyle = `rgb(${part(r)},${part(r + u / 3)},${part(r + u / 3 * 2)})`;
+      x.beginPath(); x.moveTo(a.x, a.y); x.lineTo(b.x, b.y); x.lineTo(n.x, n.y); x.closePath(); x.fill();
+      a = b; b = n;
+    }
+    width = w;
+  }
+  c.onclick = draw;
+  window.addEventListener('resize', () => { if (c.clientWidth !== width) draw(); });
+  draw();
+})();
+
+// Fig. 3: refinement in two dimensions.
+(() => {
+  // Topics lie at the same places in both clouds, but every item is drawn separately, so nothing has its own partner.
+  const TOPICS = [
+    { name: 'dogs', at: [1.00, 0.15], n: 9 }, { name: 'beaches', at: [0.25, 0.95], n: 9 }, { name: 'food', at: [-0.85, 0.55], n: 9 },
+    { name: 'traffic', at: [-0.70, -0.60], n: 9 }, { name: 'sports', at: [0.45, -0.75], n: 9 },
+  ];
+  function rng(seed) { return () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }; }
+  function cloud(seed, spread) {
+    const u = rng(seed), g = () => Math.sqrt(-2 * Math.log(1 - u())) * Math.cos(2 * Math.PI * u());
+    const pts = TOPICS.flatMap((t, k) => Array.from({ length: t.n }, () => ({ k, x: t.at[0] + spread * g(), y: t.at[1] + spread * g() })));
+    const mx = pts.reduce((s, p) => s + p.x, 0) / pts.length, my = pts.reduce((s, p) => s + p.y, 0) / pts.length;
+    return pts.map((p) => ({ k: p.k, x: p.x - mx, y: p.y - my }));
+  }
+  const turn = (p, a) => ({ k: p.k, x: p.x * Math.cos(a) - p.y * Math.sin(a), y: p.x * Math.sin(a) + p.y * Math.cos(a) });
+  // Match: soft matching with Sinkhorn. T[i][j] is the share of photo i that goes to caption j.
+  function match(X, Y, angle, eps) {
+    const n = X.length, m = Y.length, Z = X.map((p) => turn(p, angle));
+    const K = Z.map((p) => Y.map((q) => Math.exp(-((p.x - q.x) ** 2 + (p.y - q.y) ** 2) / eps)));
+    const a = new Array(n).fill(1), b = new Array(m).fill(1);
+    for (let t = 0; t < 60; t++) {
+      for (let i = 0; i < n; i++) a[i] = 1 / (K[i].reduce((s, k, j) => s + k * b[j], 0) + 1e-300);
+      for (let j = 0; j < m; j++) b[j] = 1 / (K.reduce((s, r, i) => s + r[j] * a[i], 0) + 1e-300);
+    }
+    return K.map((r, i) => r.map((k, j) => a[i] * k * b[j]));
+  }
+  // Rotate: the rotation that fits this matching best.
+  function fit(X, Y, T) {
+    let c = 0, s = 0;
+    T.forEach((r, i) => r.forEach((w, j) => {
+      c += w * (X[i].x * Y[j].x + X[i].y * Y[j].y); s += w * (X[i].x * Y[j].y - X[i].y * Y[j].x);
+    }));
+    return Math.atan2(s, c);
+  }
+  const X = cloud(7, 0.13), Y = cloud(21, 0.13), SCALE = 100, EPS = 0.05;
+  const $ = (id) => document.getElementById(id), svg = $('toy'), slider = $('angle'), rad = Math.PI / 180;
+  const add = (parent, tag, attrs, text) => {
+    const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    if (text) e.textContent = text;
+    return parent.appendChild(e);
+  };
+  const centre = (P, k) => {
+    const q = P.filter((p) => p.k === k);
+    return { k, x: q.reduce((s, p) => s + p.x, 0) / q.length, y: q.reduce((s, p) => s + p.y, 0) / q.length };
+  };
+  const label = (p, radius) => { const l = Math.hypot(p.x, p.y); return { x: p.x / l * radius * SCALE, y: -p.y / l * radius * SCALE }; };
+  const topics = TOPICS.map((_, k) => k), xs = topics.map((k) => centre(X, k)), ys = topics.map((k) => centre(Y, k));
+
+  const links = add(svg, 'g', { stroke: '#444' });
+  for (const p of Y) add(svg, 'rect', { x: p.x * SCALE - 3.5, y: -p.y * SCALE - 3.5, width: 7, height: 7, fill: 'none', stroke: '#eb6834', 'stroke-width': 1.6 });
+  const dots = X.map(() => add(svg, 'circle', { r: 3.6, fill: '#2a78d6', 'fill-opacity': .8 }));
+  ys.forEach((p, k) => { const at = label(p, 1.5); add(svg, 'text', { x: at.x, y: at.y, fill: '#b8430f' }, TOPICS[k].name); });
+  const names = xs.map((_, k) => add(svg, 'text', { fill: '#1d5ba8' }, TOPICS[k].name));
+
+  let angle, timer, pause, T, lines = [];
+  // One line per match, darker when the photo gives more of its weight to that caption.
+  function link() {
+    T = match(X, Y, angle, EPS);
+    links.replaceChildren();
+    lines = T.flatMap((r, i) => r.map((w, j) => w > 0.03 && [i, add(links, 'line', { x2: Y[j].x * SCALE, y2: -Y[j].y * SCALE, 'stroke-opacity': Math.min(0.9, 2 * w) })]).filter(Boolean));
+    place();
+  }
+  function place() {
+    for (const [i, l] of lines) { l.setAttribute('x1', dots[i].getAttribute('cx')); l.setAttribute('y1', dots[i].getAttribute('cy')); }
+  }
+  function show(a) {
+    angle = a;
+    X.forEach((p, i) => { const q = turn(p, a); dots[i].setAttribute('cx', q.x * SCALE); dots[i].setAttribute('cy', -q.y * SCALE); });
+    xs.forEach((p, k) => { const at = label(turn(p, a), 0.5); names[k].setAttribute('x', at.x); names[k].setAttribute('y', at.y); });
+    place();
+  }
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function glide(to, done) {
+    const from = angle, by = Math.atan2(Math.sin(to - from), Math.cos(to - from)), t0 = performance.now();
+    const ms = still ? 0 : 600;
+    const step = (now) => {
+      const t = ms ? Math.min(1, Math.max(0, (now - t0) / ms)) : 1;
+      show(from + by * t * (2 - t));
+      if (t < 1) timer = requestAnimationFrame(step); else done(Math.abs(by));
+    };
+    timer = requestAnimationFrame(step);
+  }
+  function refine(n = 1) {
+    link();
+    $('verdict').textContent = `Round ${n}, match: link every photo to the captions near it.`;
+    pause = setTimeout(() => {
+      $('verdict').textContent = `Round ${n}, rotate: turn the photos to make the lines short.`;
+      glide(fit(X, Y, T), (moved) => {
+        if (moved > 0.002 && n < 40) return refine(n + 1);
+        link();
+        const dog = turn(xs[0], angle), near = ys.reduce((a, b) => Math.hypot(a.x - dog.x, a.y - dog.y) < Math.hypot(b.x - dog.x, b.y - dog.y) ? a : b).k;
+        $('verdict').textContent = near === 0
+          ? `Settled after ${n} rounds, on the right map. Photos of dogs land on captions about dogs.`
+          : `Settled after ${n} rounds, on a wrong map. Photos of dogs land on captions about ${TOPICS[near].name}.`;
+      });
+    }, still ? 0 : 900);
+  }
+  const stop = () => { cancelAnimationFrame(timer); clearTimeout(pause); };
+  slider.oninput = () => {
+    stop();
+    $('degrees').textContent = `${slider.value}°`;
+    $('verdict').textContent = 'Press Refine to see where this start ends up.';
+    show(slider.value * rad); link();
+  };
+  $('refine').onclick = () => { stop(); show(slider.value * rad); refine(); };
+  $('degrees').textContent = `${slider.value}°`;
+  show(slider.value * rad); link();
+})();
+</script>
+</body>
+</html>
